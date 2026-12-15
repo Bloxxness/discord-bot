@@ -13,6 +13,8 @@ if config.GITHUB_TOKEN:
 
 
 def _parse(text, name):
+    if not text.strip():  # blank file: nothing saved yet, nothing to lose
+        return {}
     try:
         return json.loads(text)
     except json.JSONDecodeError:
