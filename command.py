@@ -8,6 +8,7 @@ from discord.ext import commands
 
 import config
 import storage
+from memstore import store
 
 
 class Blacklist(commands.Cog):
@@ -34,6 +35,7 @@ class Blacklist(commands.Cog):
         reason = config.redact(reason)
         self.bot.blacklist[str(user.id)] = reason
         await self._save()
+        store.add_log("blacklist", action="add", user_id=user.id, user=user.name, by=interaction.user.id, reason=reason)
         try:
             await user.send(f"You have been blacklisted from interacting with GalacBot.\nReason: {reason}")
         except discord.HTTPException:
@@ -49,6 +51,7 @@ class Blacklist(commands.Cog):
             await interaction.followup.send(f"⚠️ {user.mention} is not on the blacklist.", ephemeral=True)
             return
         await self._save()
+        store.add_log("blacklist", action="remove", user_id=user.id, user=user.name, by=interaction.user.id)
         await interaction.followup.send(f"✅ {user.mention} has been removed from the blacklist.", ephemeral=True)
 
 

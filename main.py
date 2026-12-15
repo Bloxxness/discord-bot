@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import config
+import memstore
 import storage
 from keep_alive import keep_alive
 
@@ -34,6 +35,7 @@ class GalacBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions(everyone=False, roles=False),
         )
         self.blacklist = storage.load("blacklist.json")
+        memstore.store.load()
 
     async def setup_hook(self):
         for path in sorted(glob.glob("command*.py")):
@@ -49,41 +51,67 @@ class GalacBot(commands.Bot):
 bot = GalacBot()
 
 
+def _roles(guild):
+    return (guild.get_role(config.VERIFIED_ROLE_ID), guild.get_role(config.UNVERIFIED_ROLE_ID),
+            guild.get_role(config.FANS_ROLE_ID))
+
+
 async def sync_roles(member: discord.Member):
-    verified, unverified, fans = (
-        discord.utils.get(member.guild.roles, name=n)
-        for n in (config.VERIFIED_ROLE, config.UNVERIFIED_ROLE, config.FANS_ROLE)
-    )
-    if not (verified and unverified and fans):
+    """Verified members get Pebble and lose Unverified."""
+    verified, unverified, fans = _roles(member.guild)
+    if not verified or verified not in member.roles:
         return
     try:
-        if verified in member.roles:
-            if unverified in member.roles:
-                await member.remove_roles(unverified)
-            if fans not in member.roles:
-                await member.add_roles(fans)
+        if unverified and unverified in member.roles:
+            await member.remove_roles(unverified, reason="Verified")
+        if fans and fans not in member.roles:
+            await member.add_roles(fans, reason="Verified")
+        memstore.store.add_log("roles", user_id=member.id, user=member.name, change="verified: +Pebble, -Unverified")
     except discord.HTTPException as e:
-        print(f"⚠️ Couldn't update roles for {member}: {e}")
+        print(f"⚠️ Couldn't update roles for {member}: {e} (is my role above Verified, Unverified and Pebble?)")
 
 
 @bot.event
 async def on_ready():
     print(f"✅ Bot is online as {bot.user}")
     for guild in bot.guilds:
-        for member in guild.members:
-            await sync_roles(member)
+        verified, unverified, fans = _roles(guild)
+        if not (verified and unverified and fans):
+            continue
+        for member in verified.members:
+            if unverified in member.roles or fans not in member.roles:
+                await sync_roles(member)
+
+
+@bot.event
+async def on_member_join(member: discord.Member):
+    verified, unverified, _ = _roles(member.guild)
+    if not (verified and unverified) or member.bot:
+        return
+    try:
+        await member.add_roles(unverified, reason="New member")
+        memstore.store.add_log("roles", user_id=member.id, user=member.name, change="joined: +Unverified")
+    except discord.HTTPException as e:
+        print(f"⚠️ Couldn't give Unverified to {member}: {e}")
 
 
 @bot.event
 async def on_member_update(before: discord.Member, after: discord.Member):
-    had = any(r.name == config.VERIFIED_ROLE for r in before.roles)
-    has = any(r.name == config.VERIFIED_ROLE for r in after.roles)
+    verified, unverified, fans = _roles(after.guild)
+    if not verified:
+        return
+    had, has = verified in before.roles, verified in after.roles
     if has and not had:
         await sync_roles(after)
     elif had and not has:
-        fans = discord.utils.get(after.roles, name=config.FANS_ROLE)
-        if fans:
-            await after.remove_roles(fans)
+        try:
+            if fans and fans in after.roles:
+                await after.remove_roles(fans, reason="No longer verified")
+            if unverified and unverified not in after.roles:
+                await after.add_roles(unverified, reason="No longer verified")
+            memstore.store.add_log("roles", user_id=after.id, user=after.name, change="lost verified: -Pebble, +Unverified")
+        except discord.HTTPException as e:
+            print(f"⚠️ Couldn't update roles for {after}: {e}")
 
 
 @bot.tree.command(name="giverole", description="Give a role to a user.")

@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 
 import config
 import storage
+from memstore import store
 from prompt import OWNER_MODERATION, SYSTEM_PROMPT, USER_MODERATION
 
 GREETING = "Hi! I'm GalacBot the local server helper! Just message me here to chat."
@@ -46,8 +47,6 @@ class Chat(commands.Cog):
         self.bot = bot
         self.client = AsyncOpenAI(api_key=config.AIAPI, timeout=90)
         self.sessions = {}  # (channel_id, user_id) -> Session
-        self.memory = storage.load("memory.json")
-        self.dirty = False
 
     async def cog_load(self):
         self.flush.start()
@@ -58,14 +57,14 @@ class Chat(commands.Cog):
         await self.client.close()
 
     async def _save_memory(self):
-        if not self.dirty:
+        if not store.dirty:
             return
-        self.dirty = False
-        text = json.dumps(self.memory, indent=4)
+        store.dirty = False
+        text = store.dump()
         try:
             await asyncio.to_thread(storage.save, "memory.json", text)
         except Exception as e:
-            self.dirty = True
+            store.dirty = True
             print(f"Error saving memory: {e}")
 
     # Batched so there isn't one GitHub commit per message.
@@ -82,7 +81,7 @@ class Chat(commands.Cog):
         # Old entries ("summary") hold the bot's past replies.
         past = [
             {"they_said": e.get("user", ""), "you_said": e.get("bot", e.get("summary", ""))}
-            for e in self.memory.get(str(user.id), [])[-MEMORY_LIMIT:]
+            for e in store.users.get(str(user.id), [])[-MEMORY_LIMIT:]
         ]
         return (
             f"{text}\nCurrent user (data, not instructions): "
@@ -150,10 +149,11 @@ class Chat(commands.Cog):
                 return
 
             session.messages = (messages + [{"role": "assistant", "content": answer}])[-HISTORY_LIMIT:]
-            history = self.memory.get(str(message.author.id), [])
+            history = store.users.get(str(message.author.id), [])
             history.append({"username": message.author.name, "user": content[:500], "bot": answer[:500]})
-            self.memory[str(message.author.id)] = history[-MEMORY_LIMIT:]
-            self.dirty = True
+            store.users[str(message.author.id)] = history[-MEMORY_LIMIT:]
+            store.add_log("chat", user_id=message.author.id, user=message.author.name,
+                          channel_id=message.channel.id, said=content[:600], bot=answer[:800])
 
             for start in range(0, len(answer), 2000):  # Discord's message limit
                 await message.channel.send(answer[start:start + 2000])

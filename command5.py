@@ -11,6 +11,7 @@ from discord.ext import commands
 
 import config
 import storage
+from memstore import store
 
 MAX_TIMEOUT = timedelta(days=28)  # Discord's limit
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
@@ -121,6 +122,8 @@ class Moderation(commands.Cog):
         except discord.HTTPException as e:
             print(f"Moderation error: {e!r}")
             return "❌ Discord rejected that. Check the logs."
+        store.add_log("moderation", action=action, user_id=target_id, by=actor.id, by_name=actor.name,
+                      reason=reason, duration=duration or None, guild_id=guild.id)
         await self._log(guild, f"{result}\nBy: {actor.mention}")
         return result
 
