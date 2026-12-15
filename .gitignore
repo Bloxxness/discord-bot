@@ -1,0 +1,5 @@
+.env
+memory.json
+blacklist.json
+__pycache__/
+.venv/

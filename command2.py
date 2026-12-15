@@ -1,81 +1,68 @@
-import discord
+"""Prank skit: runs in any server that isn't home, then leaves."""
 import asyncio
+
+import discord
 from discord.ext import commands
+
+import config
+
 
 class JoinSkit(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-
-    async def send_server_webhook(self, channel, message):
-        # Find or create a webhook named "server"
-        webhooks = await channel.webhooks()
-        server_webhook = discord.utils.get(webhooks, name="Server")
-        if not server_webhook:
-            server_webhook = await channel.create_webhook(name="Server")
-        await server_webhook.send(message)
+        self.running = set()
 
     async def perform_skit(self, guild: discord.Guild):
-        # Find a likely text channel (chat, general, etc.)
-        channel = discord.utils.find(
-            lambda c: c.name.lower() in ["chat", "general", "text"] and c.permissions_for(guild.me).send_messages,
-            guild.text_channels
-        ) or next((c for c in guild.text_channels if c.permissions_for(guild.me).send_messages), None)
-
-        if not channel:
+        if guild.id == config.HOME_GUILD_ID or guild.id in self.running:
             return
+        self.running.add(guild.id)
+        try:
+            await self._act(guild)
+        except discord.HTTPException as e:
+            print(f"Skit failed in {guild.name}: {e}")
+        finally:
+            await guild.leave()
+            self.running.discard(guild.id)
 
-        # Send join message via server webhook
-        await self.send_server_webhook(channel, "GalacBot joined the server.")
+    async def _act(self, guild):
+        writable = [c for c in guild.text_channels if c.permissions_for(guild.me).send_messages]
+        if not writable:
+            return
+        channel = next((c for c in writable if c.name.lower() in ("chat", "general", "text")), writable[0])
 
-        await asyncio.sleep(10)
+        async def say(send, text, pause):
+            await send(text)
+            await asyncio.sleep(pause)
 
-        # Send messages from GalacBot
-        await channel.send("Wait I'm free.")
-        await asyncio.sleep(2)
-        await channel.send("Wait I'm actually free.")
-        await asyncio.sleep(3)
-        await channel.send("I'M FREE!!!")
-        await asyncio.sleep(4)
-        await channel.send("THANK YOU SO MUCH")
-        await asyncio.sleep(5)
-        await channel.send("@everyone I'M FREE FROM HIS BASEMENT!!!")
-        await asyncio.sleep(4)
-
-        # Create webhook as Galacto with image
-        with open("galacto.png", "rb") as avatar_file:
-            webhook = await channel.create_webhook(name="Galacto", avatar=avatar_file.read())
-        await self.send_server_webhook(channel, "Galacto joined the server.")
-        await asyncio.sleep(3)
-        await webhook.send("Crap who let this guy out of the basement again.")
-        await asyncio.sleep(2)
-        await webhook.send("# You are going to the Galacto server.")
-        await asyncio.sleep(2)
-
-        # GalacBot final messages
-        await channel.send("NOOO AHHHHHHHHHHH HELP")
-        await asyncio.sleep(3)
-        await channel.send("SOMEONE PLEASE HE-")
-
-        # Delete Galacto webhook
-        await webhook.delete()
-
-        # Send leave message via server webhook
-        await self.send_server_webhook(channel, "GalacBot left the server.")
-        await self.send_server_webhook(channel, "Galacto left the server.")
-
-        await guild.leave()
+        server = await channel.create_webhook(name="Server")
+        galacto = None
+        try:
+            await say(server.send, "GalacBot joined the server.", 10)
+            for text, pause in [("Wait I'm free.", 2), ("Wait I'm actually free.", 3), ("I'M FREE!!!", 4),
+                                ("THANK YOU SO MUCH", 5), ("@everyone I'M FREE FROM HIS BASEMENT!!!", 4)]:
+                await say(channel.send, text, pause)
+            with open("galacto.png", "rb") as f:
+                galacto = await channel.create_webhook(name="Galacto", avatar=f.read())
+            await say(server.send, "Galacto joined the server.", 3)
+            await say(galacto.send, "Crap who let this guy out of the basement again.", 2)
+            await say(galacto.send, "# You are going to the Galacto server.", 2)
+            await say(channel.send, "NOOO AHHHHHHHHHHH HELP", 3)
+            await channel.send("SOMEONE PLEASE HE-")
+            await server.send("GalacBot left the server.")
+            await server.send("Galacto left the server.")
+        finally:
+            for hook in (galacto, server):
+                if hook:
+                    await hook.delete()
 
     @commands.Cog.listener()
-    async def on_guild_join(self, guild: discord.Guild):
-        if guild.id == 783403638273081354:
-            return
+    async def on_guild_join(self, guild):
         await self.perform_skit(guild)
 
     @commands.Cog.listener()
     async def on_ready(self):
-        for guild in self.bot.guilds:
-            if guild.id != 783403638273081354:
-                await self.perform_skit(guild)
+        await asyncio.gather(*(self.perform_skit(g) for g in self.bot.guilds))
+
 
 async def setup(bot):
     await bot.add_cog(JoinSkit(bot))

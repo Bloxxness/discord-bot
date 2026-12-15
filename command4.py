@@ -1,41 +1,32 @@
-import discord
-from discord.ext import commands
+"""Fake "nuke" joke command (!nuke)."""
 import asyncio
 
-AUTHORIZED_USER = 1045850558499655770
+import discord
+from discord.ext import commands
+
+import config
+
 
 class Nuke(commands.Cog):
-    def __init__(self, bot):
-        self.bot = bot
-
     @commands.command(name="nuke")
+    @commands.max_concurrency(1, commands.BucketType.channel)
     async def nuke(self, ctx):
-        # Restrict to your specific user ID
-        if ctx.author.id != AUTHORIZED_USER:
+        if ctx.author.id != config.OWNER_ID:
             await ctx.send("🚫 You lack the nuclear launch codes.")
             return
-
-        # Countdown embed
-        embed = discord.Embed(
-            title="⚠️ Server Nuke Initialized",
-            description="Commencing in 30 seconds…",
-            color=discord.Color.red()
-        )
-
+        embed = discord.Embed(title="⚠️ Server Nuke Initialized", color=discord.Color.red())
+        embed.description = "Commencing in 30…"
         msg = await ctx.send(embed=embed)
-
-        # Dramatic countdown
-        for i in range(30, -1, -1):
-            embed.description = f"Commencing in {i}…"
+        remaining = 30
+        for step in (5, 5, 5, 5, 5, 1, 1, 1, 1, 1):  # fewer edits, no rate limits
+            await asyncio.sleep(step)
+            remaining -= step
+            embed.description = f"Commencing in {remaining}…"
             await msg.edit(embed=embed)
-            await asyncio.sleep(1)
-
-        # Spam sequence (50 messages)
         for _ in range(20):
             await ctx.send("# NUKED BY BLOXX")
-
-        # Calm down afterwards
         await ctx.send("jk lol 😭")
 
+
 async def setup(bot):
-    await bot.add_cog(Nuke(bot))
+    await bot.add_cog(Nuke())

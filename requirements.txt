@@ -1,7 +1,5 @@
-discord.py
-flask
-openai
-PyGithub
-python-dotenv
-beautifulsoup4
-readability-lxml
+discord.py>=2.4
+openai>=3.0
+PyGithub>=2.1
+flask>=3.0
+python-dotenv>=1.0
