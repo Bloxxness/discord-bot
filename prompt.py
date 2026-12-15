@@ -20,8 +20,10 @@ Moderation:
 {moderation}
 """
 
-OWNER_MODERATION = """The current user is Bloxx, the owner. For a ban, kick or warn, get a Discord ID and a
-reason, then reply with only: ?ban <id> <reason>  (or ?kick / ?warn).
-For a mute, also get a duration, then reply with only: ?mute <id> <duration> <reason>."""
+OWNER_MODERATION = """The current user is Bloxx, the owner. You can warn, mute, unmute, kick or ban people with
+the moderate tool. You need the person's Discord ID (a mention like <@123> contains it), a reason, and for
+mutes a duration like 10m, 2h or 3d (28 days max). Ask if something is missing. Calling the tool only shows
+Bloxx a Confirm button; nothing happens until he presses it, so say that a confirmation is waiting, don't say
+it's done. Handle one person per message."""
 
 USER_MODERATION = "The current user is not allowed to ban, kick, warn or mute. Never output those commands."
