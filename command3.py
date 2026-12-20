@@ -1,5 +1,6 @@
 """AI chat: /ask, /endchat and replies."""
 import asyncio
+import base64
 import json
 import re
 
@@ -13,6 +14,12 @@ import storage
 from memstore import store
 from prompt import OWNER_MODERATION, SYSTEM_PROMPT, USER_MODERATION
 
+MAX_FILES = 4
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILE_CHARS = 30_000
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+TEXT_EXTENSIONS = {"txt", "md", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "ini", "log", "py", "js",
+                   "ts", "html", "css", "java", "c", "cpp", "h", "cs", "go", "rs", "rb", "php", "sh", "sql"}
 GREETING = "Hi! I'm GalacBot the local server helper! Just message me here to chat."
 MOD_COMMAND = re.compile(r"^\W*\?\s*(ban|kick|warn|mute)\b.*$", re.IGNORECASE | re.MULTILINE)
 MODERATE_TOOL = {
@@ -129,31 +136,74 @@ class Chat(commands.Cog):
         text = "🛑 Your chat session has been ended. Thanks for chatting!" if ended else "You don't have a chat open here."
         await interaction.response.send_message(text, ephemeral=True)
 
+    async def read_attachments(self, message):
+        """Returns (parts for the model, notes about files that were skipped)."""
+        parts, notes = [], []
+        files = message.attachments
+        if len(files) > MAX_FILES:
+            notes.append(f"(Only the first {MAX_FILES} of {len(files)} attached files were read.)")
+        for att in files[:MAX_FILES]:
+            name = att.filename
+            ctype = (att.content_type or "").split(";")[0]
+            ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
+            if att.size > MAX_FILE_BYTES:
+                notes.append(f"(File {name} is over 10 MB, so it wasn't read.)")
+                continue
+            if not (ctype in IMAGE_TYPES or ctype == "application/pdf" or ext == "pdf"
+                    or ext in TEXT_EXTENSIONS or ctype.startswith("text/")):
+                notes.append(f"(File {name} is a type I can't read. I can read images, PDFs and text/code files.)")
+                continue
+            try:
+                data = await att.read()
+            except discord.HTTPException:
+                notes.append(f"(File {name} couldn't be downloaded.)")
+                continue
+            b64 = base64.b64encode(data).decode()
+            if ctype in IMAGE_TYPES:
+                parts.append({"type": "input_image", "image_url": f"data:{ctype};base64,{b64}"})
+            elif ctype == "application/pdf" or ext == "pdf":
+                parts.append({"type": "input_file", "filename": name,
+                              "file_data": f"data:application/pdf;base64,{b64}"})
+            else:
+                text = config.redact(data.decode("utf-8", "replace"))
+                cut = " [cut off]" if len(text) > MAX_FILE_CHARS else ""
+                parts.append({"type": "input_text", "text": f"[Attached file {name}{cut}]\n{text[:MAX_FILE_CHARS]}"})
+        return parts, notes
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         session = self.sessions.get((message.channel.id, message.author.id))
         content = config.redact(message.content.strip())
-        if (not session or message.author.bot or not content or content.startswith(self.bot.command_prefix)
-                or str(message.author.id) in self.bot.blacklist):
+        if (not session or message.author.bot or (not content and not message.attachments)
+                or content.startswith(self.bot.command_prefix) or str(message.author.id) in self.bot.blacklist):
             return
 
         async with session.lock:  # keeps rapid messages in order
-            messages = session.messages + [{"role": "user", "content": content}]
             try:
                 async with message.channel.typing():
+                    parts, notes = await self.read_attachments(message) if message.attachments else ([], [])
+                    text = "\n".join([content] + notes).strip() or "(see the attached files)"
+                    if parts:
+                        user_msg = {"role": "user", "content": [{"type": "input_text", "text": text}] + parts}
+                    else:
+                        user_msg = {"role": "user", "content": text}
                     can_mod = message.guild is not None and message.author.id == config.OWNER_ID
-                    answer, actions = await self.reply(message.author, messages, can_mod)
+                    answer, actions = await self.reply(message.author, session.messages + [user_msg], can_mod)
             except Exception as e:
                 print(f"AI error: {e!r}")
                 await message.channel.send("❌ Sorry, I had trouble responding. Try again in a sec.")
                 return
 
-            session.messages = (messages + [{"role": "assistant", "content": answer}])[-HISTORY_LIMIT:]
+            # Files are only sent for this one turn, so later turns carry just their names.
+            names = ", ".join(a.filename for a in message.attachments[:MAX_FILES])
+            saved = text + (f"\n[Attached: {names}]" if parts else "")
+            session.messages = (session.messages + [{"role": "user", "content": saved},
+                                                    {"role": "assistant", "content": answer}])[-HISTORY_LIMIT:]
             history = store.users.get(str(message.author.id), [])
-            history.append({"username": message.author.name, "user": content[:500], "bot": answer[:500]})
+            history.append({"username": message.author.name, "user": saved[:500], "bot": answer[:500]})
             store.users[str(message.author.id)] = history[-MEMORY_LIMIT:]
             store.add_log("chat", user_id=message.author.id, user=message.author.name,
-                          channel_id=message.channel.id, said=content[:600], bot=answer[:800])
+                          channel_id=message.channel.id, said=saved[:600], bot=answer[:800])
 
             for start in range(0, len(answer), 2000):  # Discord's message limit
                 await message.channel.send(answer[start:start + 2000])
